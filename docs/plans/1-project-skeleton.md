@@ -68,6 +68,10 @@ wrong path answers with JSON of another shape.
 - A settings library (pydantic-settings): the backend reads one variable, `DATABASE_URL`; revisit when it reads several.
 - Health always 200 with the state only in the body: see question 2.
 - Migration and database tests inside the backend unit checks: the unit checks would then need Docker running.
+- `readPort` in a root `shared/` folder: outside both npm packages it has no `package.json`, so Vite's config
+  loader warns that it loads it as CommonJS, and the frontend's `eslint .` does not reach it; it would need a
+  package and a lint setup of its own. Revisit when something outside `frontend/` and `e2e/` reads the ports.
+- An npm workspace with a shared package: a root `package.json` and one lockfile for a seven-line function.
 - A server-side `statement_timeout` for the probe: the server enforces it, and the server is what stopped answering.
 - `tcp_user_timeout` in `connect_args`: it acts on data the other side does not acknowledge; with a paused
   container the kernel is expected to keep acknowledging (reasoned, not measured). Revisit at deployment, for a
@@ -115,8 +119,12 @@ Frontend (`frontend/`):
 - `package.json`, `package-lock.json`: scripts `dev`, `lint`, `typecheck`, `test`, `build`; dependencies react,
   react-dom; development dependencies vite, typescript, eslint with typescript-eslint, vitest, jsdom,
   @testing-library/react.
-- `tsconfig.json` (`strict`), `eslint.config.js`, `index.html`.
-- `vite.config.ts`: dev server on `WEB_PORT`, proxy `/api` to `http://localhost:API_PORT`, Vitest on jsdom.
+- `tsconfig.json` (`strict`, `allowImportingTsExtensions`; includes `readPort.ts`), `eslint.config.js`, `index.html`.
+- `readPort.ts`: `readPort(name: string): number`, the one function that reads a port from the environment the
+  Makefile exports and fails with a clear message when it is missing. It sits beside `vite.config.ts`, not in
+  `src/`: it runs in Node when a configuration loads, never in the browser.
+- `vite.config.ts`: dev server on `WEB_PORT`, proxy `/api` to `http://localhost:API_PORT`, Vitest on jsdom; the
+  ports come from `import { readPort } from "./readPort.ts"`.
 - `src/main.tsx`, `src/App.tsx`: mount the page; the page is a heading and the health component.
 - `src/utilities/fetchHealth.ts`: `fetchHealth(): Promise<Health>`, the one place that knows the endpoint path and
   turns a response into the four states of the table above.
@@ -127,7 +135,9 @@ End to end (`e2e/`):
 
 - `package.json`, `package-lock.json`: @playwright/test and typescript only.
 - `playwright.config.ts`: Chromium only; starts `make api` and `make web` from the repository root and waits for
-  each; base URL from `WEB_PORT`.
+  each; base URL from `WEB_PORT`. The ports come from `import { readPort } from "../frontend/readPort.ts"`: the
+  end-to-end package already depends on the web app it starts, and the frontend checks lint and type-check the one
+  copy.
 - `tests/health.spec.ts`: the test below.
 
 ## Acceptance tests
@@ -182,6 +192,10 @@ The whole set, once on the top commit:
 4. Add the web app with the health page (frontend, unit tests, `web`, `check-frontend`).
 5. Add the end-to-end health test (`e2e/`, `check-e2e`, `check`).
 6. Describe how to start and check everything in the README.
+
+Changes after the QA review are fixups of the commit they correct, so the list above stays the history: the probe
+deadline in commit 2 and its two `database` tests in commit 3; the two `JSON body` tests and `readPort.ts` in
+commit 4; the import in `playwright.config.ts` in commit 5.
 
 ## Questions
 
