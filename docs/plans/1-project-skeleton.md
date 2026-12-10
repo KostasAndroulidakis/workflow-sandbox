@@ -73,7 +73,8 @@ Backend (`backend/`):
 
 - `pyproject.toml`, `uv.lock`: package `reading_list`; runtime dependencies fastapi, uvicorn, sqlalchemy, psycopg,
   alembic; development dependencies ruff, mypy, pytest, httpx2. Ruff line length 120, mypy `strict`, a pytest
-  marker `database`.
+  marker `database`, and pytest `filterwarnings = ["error"]`, so a warning fails the test that raises it;
+  a warning that must stay is listed there by name, with the reason.
 - `src/reading_list/settings.py`: `database_url() -> str`, reads `DATABASE_URL` and fails with a clear message
   when it is missing.
 - `src/reading_list/database.py`: the engine (connect timeout as a named constant) and
