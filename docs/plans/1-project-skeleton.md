@@ -72,7 +72,7 @@ Root:
 Backend (`backend/`):
 
 - `pyproject.toml`, `uv.lock`: package `reading_list`; runtime dependencies fastapi, uvicorn, sqlalchemy, psycopg,
-  alembic; development dependencies ruff, mypy, pytest, httpx. Ruff line length 120, mypy `strict`, a pytest
+  alembic; development dependencies ruff, mypy, pytest, httpx2. Ruff line length 120, mypy `strict`, a pytest
   marker `database`.
 - `src/reading_list/settings.py`: `database_url() -> str`, reads `DATABASE_URL` and fails with a clear message
   when it is missing.
