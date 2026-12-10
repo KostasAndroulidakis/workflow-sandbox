@@ -1,7 +1,7 @@
 import gc
 import time
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 
 import pytest
 from sqlalchemy import Engine, QueuePool, text
@@ -11,6 +11,7 @@ from reading_list.database import (
     DATABASE_TIMEOUT_SECONDS,
     POOL_MAX_OVERFLOW,
     POOL_SIZE,
+    answers_select_one,
     application_engine,
     create_database_engine,
     is_database_reachable,
@@ -31,13 +32,21 @@ def stalling_proxy() -> Iterator[StallingProxy]:
     proxy.close()
 
 
-def assert_probe_returns_false_within_deadline(engine: Engine) -> None:
+def assert_returns_false_in_time(call: Callable[[], bool]) -> None:
     started = time.monotonic()
-    reachable = is_database_reachable(engine)
+    answer = call()
     elapsed = time.monotonic() - started
 
-    assert reachable is False
+    assert answer is False
     assert elapsed < DEADLINE_WITH_MARGIN_SECONDS
+
+
+@contextmanager
+def every_connection_held(engine: Engine) -> Iterator[None]:
+    with ExitStack() as held_connections:
+        for _ in range(POOL_SIZE + POOL_MAX_OVERFLOW):
+            held_connections.enter_context(engine.connect())
+        yield
 
 
 def wait_until_idle(engine: Engine, give_up_at: float) -> bool:
@@ -105,7 +114,7 @@ def test_probe_returns_false_within_deadline_when_pooled_connection_stops_answer
     assert is_database_reachable(engine) is True
 
     with stalling_proxy.stalled():
-        assert_probe_returns_false_within_deadline(engine)
+        assert_returns_false_in_time(lambda: is_database_reachable(engine))
 
     assert is_database_reachable(engine) is True
 
@@ -113,9 +122,14 @@ def test_probe_returns_false_within_deadline_when_pooled_connection_stops_answer
 @pytest.mark.database
 def test_probe_returns_false_within_deadline_when_pool_is_exhausted(make_engine: Callable[[str], Engine]) -> None:
     engine = make_engine(database_url())
-    with ExitStack() as held_connections:
-        for _ in range(POOL_SIZE + POOL_MAX_OVERFLOW):
-            held_connections.enter_context(engine.connect())
-        assert_probe_returns_false_within_deadline(engine)
+    with every_connection_held(engine):
+        assert_returns_false_in_time(lambda: is_database_reachable(engine))
 
     assert is_database_reachable(engine) is True
+
+
+@pytest.mark.database
+def test_query_returns_false_within_pool_timeout_when_pool_is_exhausted(make_engine: Callable[[str], Engine]) -> None:
+    engine = make_engine(database_url())
+    with every_connection_held(engine):
+        assert_returns_false_in_time(lambda: answers_select_one(engine))

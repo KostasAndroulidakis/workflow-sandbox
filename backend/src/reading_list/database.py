@@ -30,7 +30,7 @@ def application_engine() -> Engine:
     return create_database_engine(database_url())
 
 
-def _answers_select_one(engine: Engine) -> bool:
+def answers_select_one(engine: Engine) -> bool:
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
@@ -41,7 +41,7 @@ def _answers_select_one(engine: Engine) -> bool:
 
 def _report_outcome(engine: Engine, outcome: Future[bool]) -> None:
     try:
-        outcome.set_result(_answers_select_one(engine))
+        outcome.set_result(answers_select_one(engine))
     except Exception as error:  # noqa: BLE001 - handed to the caller through the future
         outcome.set_exception(error)
 
