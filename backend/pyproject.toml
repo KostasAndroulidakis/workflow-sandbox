@@ -1,0 +1,36 @@
+[project]
+name = "reading-list"
+version = "0.1.0"
+description = "The reading list API."
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "fastapi>=0.166.0",
+    "psycopg[binary]>=3.3.10",
+    "sqlalchemy>=2.1.10",
+    "uvicorn>=0.56.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 120
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+addopts = ["--strict-markers"]
+filterwarnings = ["error"]
+markers = ["database: needs the PostgreSQL started by make db"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
