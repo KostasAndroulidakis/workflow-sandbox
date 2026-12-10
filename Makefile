@@ -6,8 +6,9 @@ DATABASE_URL := postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@local
 
 BACKEND := uv run --directory backend
 FRONTEND := npm --prefix frontend run
+E2E := cd e2e && npx
 
-.PHONY: install db db-stop migrate api web check-backend check-frontend check-database
+.PHONY: install db db-stop migrate api web check check-backend check-frontend check-database check-e2e
 
 .env:
 	cp .env.example .env
@@ -21,6 +22,8 @@ db-stop:
 install:
 	uv sync --directory backend --locked
 	npm --prefix frontend ci
+	npm --prefix e2e ci
+	$(E2E) playwright install chromium
 
 migrate: db
 	$(BACKEND) alembic upgrade head
@@ -30,6 +33,9 @@ api:
 
 web:
 	$(FRONTEND) dev
+
+check: check-backend check-frontend check-database check-e2e
+.NOTPARALLEL: check
 
 check-backend:
 	$(BACKEND) ruff check
@@ -45,3 +51,6 @@ check-frontend:
 
 check-database: migrate
 	$(BACKEND) pytest -rf -m database
+
+check-e2e: migrate
+	$(E2E) playwright test
