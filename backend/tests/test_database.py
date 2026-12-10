@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 
 import pytest
-from sqlalchemy import Engine, QueuePool
+from sqlalchemy import Engine, QueuePool, text
 from stalling_proxy import StallingProxy
 
 from reading_list.database import (
@@ -21,6 +21,7 @@ NOTHING_LISTENS_URL = "postgresql+psycopg://user:password@127.0.0.1:1/database"
 TIMING_MARGIN_SECONDS = 1
 DEADLINE_WITH_MARGIN_SECONDS = DATABASE_TIMEOUT_SECONDS + TIMING_MARGIN_SECONDS
 IDLE_POLL_SECONDS = 0.05
+MILLISECONDS_PER_SECOND = 1000
 
 
 @pytest.fixture
@@ -75,15 +76,25 @@ def test_probe_returns_false_when_nothing_listens(make_engine: Callable[[str], E
     assert is_database_reachable(engine) is False
 
 
-def test_engine_checks_pooled_connections_before_use(make_engine: Callable[[str], Engine]) -> None:
-    engine = make_engine(NOTHING_LISTENS_URL)
-
-    assert engine.pool._pre_ping is True
-
-
 @pytest.mark.database
 def test_probe_returns_true_against_running_database() -> None:
     assert is_database_reachable(application_engine()) is True
+
+
+@pytest.mark.database
+def test_probe_returns_true_after_pooled_connection_was_ended(make_engine: Callable[[str], Engine]) -> None:
+    engine = make_engine(database_url())
+    with engine.connect() as connection:
+        backend_pid = connection.execute(text("SELECT pg_backend_pid()")).scalar_one()
+
+    with make_engine(database_url()).connect() as connection:
+        ended = connection.execute(
+            text("SELECT pg_terminate_backend(:pid, :timeout_milliseconds)"),
+            {"pid": backend_pid, "timeout_milliseconds": DATABASE_TIMEOUT_SECONDS * MILLISECONDS_PER_SECOND},
+        ).scalar_one()
+    assert ended is True
+
+    assert is_database_reachable(engine) is True
 
 
 @pytest.mark.database
