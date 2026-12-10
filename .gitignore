@@ -1,0 +1,17 @@
+# Local configuration (copied from .env.example)
+.env
+
+# Python
+.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# Node
+node_modules/
+dist/
+
+# Playwright
+test-results/
+playwright-report/
