@@ -1,5 +1,7 @@
+import gc
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack
 
 import pytest
 from sqlalchemy import Engine, QueuePool
@@ -17,6 +19,7 @@ from reading_list.settings import database_url
 
 NOTHING_LISTENS_URL = "postgresql+psycopg://user:password@127.0.0.1:1/database"
 TIMING_MARGIN_SECONDS = 1
+DEADLINE_WITH_MARGIN_SECONDS = DATABASE_TIMEOUT_SECONDS + TIMING_MARGIN_SECONDS
 IDLE_POLL_SECONDS = 0.05
 
 
@@ -33,28 +36,47 @@ def assert_probe_returns_false_within_deadline(engine: Engine) -> None:
     elapsed = time.monotonic() - started
 
     assert reachable is False
-    assert elapsed < DATABASE_TIMEOUT_SECONDS + TIMING_MARGIN_SECONDS
+    assert elapsed < DEADLINE_WITH_MARGIN_SECONDS
 
 
-def dispose_when_idle(engine: Engine) -> None:
-    # A probe that missed its deadline may still hold a connection; dispose closes only the ones in the pool.
+def wait_until_idle(engine: Engine, give_up_at: float) -> bool:
     pool = engine.pool
     assert isinstance(pool, QueuePool)
-    give_up_at = time.monotonic() + DATABASE_TIMEOUT_SECONDS + TIMING_MARGIN_SECONDS
     while pool.checkedout() > 0:
-        assert time.monotonic() < give_up_at, "a probe worker still holds a connection"
+        if time.monotonic() >= give_up_at:
+            return False
         time.sleep(IDLE_POLL_SECONDS)
-    engine.dispose()
+    return True
 
 
-def test_probe_returns_false_when_nothing_listens() -> None:
-    engine = create_database_engine(NOTHING_LISTENS_URL)
+@pytest.fixture
+def make_engine() -> Iterator[Callable[[str], Engine]]:
+    engines: list[Engine] = []
+
+    def make(url: str) -> Engine:
+        engine = create_database_engine(url)
+        engines.append(engine)
+        return engine
+
+    yield make
+    # A probe that missed its deadline may still hold a connection; dispose closes only the ones in the pool.
+    give_up_at = time.monotonic() + DEADLINE_WITH_MARGIN_SECONDS
+    idle = [wait_until_idle(engine, give_up_at) for engine in engines]
+    for engine in engines:
+        engine.dispose()
+    # psycopg warns when it collects an open connection; collecting here makes a leak fail this test, not a later one.
+    gc.collect()
+    assert all(idle), "a probe worker still holds a connection"
+
+
+def test_probe_returns_false_when_nothing_listens(make_engine: Callable[[str], Engine]) -> None:
+    engine = make_engine(NOTHING_LISTENS_URL)
 
     assert is_database_reachable(engine) is False
 
 
-def test_engine_checks_pooled_connections_before_use() -> None:
-    engine = create_database_engine(NOTHING_LISTENS_URL)
+def test_engine_checks_pooled_connections_before_use(make_engine: Callable[[str], Engine]) -> None:
+    engine = make_engine(NOTHING_LISTENS_URL)
 
     assert engine.pool._pre_ping is True
 
@@ -66,30 +88,23 @@ def test_probe_returns_true_against_running_database() -> None:
 
 @pytest.mark.database
 def test_probe_returns_false_within_deadline_when_pooled_connection_stops_answering(
-    stalling_proxy: StallingProxy,
+    stalling_proxy: StallingProxy, make_engine: Callable[[str], Engine]
 ) -> None:
-    engine = create_database_engine(stalling_proxy.url)
-    try:
-        assert is_database_reachable(engine) is True
+    engine = make_engine(stalling_proxy.url)
+    assert is_database_reachable(engine) is True
 
-        with stalling_proxy.stalled():
-            assert_probe_returns_false_within_deadline(engine)
+    with stalling_proxy.stalled():
+        assert_probe_returns_false_within_deadline(engine)
 
-        assert is_database_reachable(engine) is True
-    finally:
-        dispose_when_idle(engine)
+    assert is_database_reachable(engine) is True
 
 
 @pytest.mark.database
-def test_probe_returns_false_within_deadline_when_pool_is_exhausted() -> None:
-    engine = create_database_engine(database_url())
-    held_connections = [engine.connect() for _ in range(POOL_SIZE + POOL_MAX_OVERFLOW)]
-    try:
+def test_probe_returns_false_within_deadline_when_pool_is_exhausted(make_engine: Callable[[str], Engine]) -> None:
+    engine = make_engine(database_url())
+    with ExitStack() as held_connections:
+        for _ in range(POOL_SIZE + POOL_MAX_OVERFLOW):
+            held_connections.enter_context(engine.connect())
         assert_probe_returns_false_within_deadline(engine)
-    finally:
-        for connection in held_connections:
-            connection.close()
-    try:
-        assert is_database_reachable(engine) is True
-    finally:
-        dispose_when_idle(engine)
+
+    assert is_database_reachable(engine) is True
