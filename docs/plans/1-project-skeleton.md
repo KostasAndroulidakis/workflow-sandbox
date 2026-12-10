@@ -12,8 +12,8 @@ Three layers and one entry point for every command:
 - **Database**: PostgreSQL in Docker Compose (`compose.yaml`), with a health check so "started" means "accepting
   connections".
 - **Backend** (`backend/`): FastAPI, managed with uv. One endpoint, `GET /api/health`, runs `SELECT 1` through a
-  synchronous SQLAlchemy engine (psycopg 3 driver) with a connect timeout. Alembic holds the migrations; the first
-  one is empty.
+  synchronous SQLAlchemy engine (psycopg 3 driver) and answers within a deadline whatever the database does. Alembic
+  holds the migrations; the first one is empty.
 - **Frontend** (`frontend/`): React + TypeScript on Vite, managed with npm. The page calls `/api/health` and shows
   two lines, one for the API and one for the database. The Vite dev server proxies `/api` to the API, so the browser
   talks to one origin and the API needs no CORS setup.
@@ -28,7 +28,20 @@ Three layers and one entry point for every command:
 | Situation | Status | Body |
 | --- | --- | --- |
 | Database answers `SELECT 1` | 200 | `{"database": "reachable"}` |
-| Database does not answer within the connect timeout | 503 | `{"database": "unreachable"}` |
+| Database does not answer within `DATABASE_TIMEOUT_SECONDS` | 503 | `{"database": "unreachable"}` |
+
+One named constant, `DATABASE_TIMEOUT_SECONDS` (2), bounds every way the database can fail to answer:
+
+- **No connection yet**: libpq's `connect_timeout` in `connect_args`.
+- **Pool exhausted**: the engine's `pool_timeout`; the `sqlalchemy.exc.TimeoutError` it raises counts as unreachable.
+- **A connection that stops answering** (pooled or new, in the pre-ping or in `SELECT 1`): a client-side deadline.
+  The probe does its database work in a daemon worker thread and waits for it at most `DATABASE_TIMEOUT_SECONDS`;
+  with no result by then it returns `False`. The worker handles its own late result or error, so nothing is raised
+  after the deadline.
+
+A worker that is still waiting holds one pooled connection, so at most `POOL_SIZE + POOL_MAX_OVERFLOW` workers can
+wait at once (both named constants, passed to the engine); further probes end at the pool timeout. When the
+database answers again the waiting workers finish and return their connections.
 
 ### What the page shows
 
@@ -54,6 +67,11 @@ answers with an error page of its own.
 - A settings library (pydantic-settings): the backend reads one variable, `DATABASE_URL`; revisit when it reads several.
 - Health always 200 with the state only in the body: see question 2.
 - Migration and database tests inside the backend unit checks: the unit checks would then need Docker running.
+- A server-side `statement_timeout` for the probe: the server enforces it, and the server is what stopped answering.
+- `tcp_user_timeout` in `connect_args`: it acts on data the other side does not acknowledge; with a paused
+  container the kernel is expected to keep acknowledging (reasoned, not measured). Revisit at deployment, for a
+  database host that disappears from the network.
+- No pool for the probe (`NullPool`): it removes the pooled path but leaves a query on a new connection unbounded.
 
 ## Files
 
@@ -77,14 +95,19 @@ Backend (`backend/`):
   a warning that must stay is listed there by name, with the reason.
 - `src/reading_list/settings.py`: `database_url() -> str`, reads `DATABASE_URL` and fails with a clear message
   when it is missing.
-- `src/reading_list/database.py`: the engine (connect timeout as a named constant) and
-  `is_database_reachable(engine: Engine) -> bool`, which runs `SELECT 1` and returns `False` on a connection error.
+- `src/reading_list/database.py`: the constants `DATABASE_TIMEOUT_SECONDS`, `POOL_SIZE` and `POOL_MAX_OVERFLOW`;
+  the engine (pre-ping, connect timeout, pool timeout, pool size and overflow from those constants); and
+  `is_database_reachable(engine: Engine) -> bool`, which runs `SELECT 1` in a worker thread under the deadline and
+  returns `False` on a connection error, a pool timeout or a missed deadline.
 - `src/reading_list/health.py`: the router with `GET /api/health`; it gets the probe through a FastAPI dependency,
   so tests replace it without a database.
 - `src/reading_list/main.py`: creates the app and includes the router.
 - `alembic.ini`, `migrations/env.py`, `migrations/script.py.mako`: Alembic, taking its URL from `settings.database_url()`.
 - `migrations/versions/0001_initial.py`: empty `upgrade` and `downgrade`.
 - `tests/test_health.py`, `tests/test_database.py`, `tests/test_migrations.py`: the tests below.
+- `tests/conftest.py`: the `stalling_proxy` fixture, a TCP forwarder on a free `127.0.0.1` port in front of the
+  PostgreSQL of `DATABASE_URL`. It gives the URL that goes through it and `stall(seconds)`: for that long it keeps
+  every socket open and forwards nothing in either direction, then forwards what it held.
 
 Frontend (`frontend/`):
 
@@ -114,6 +137,8 @@ End to end (`e2e/`):
 | API answers a health request reporting the database | `test_health_reports_database_reachable` | unit | Probe replaced to return `True`: `GET /api/health` is 200 and the JSON equals `{"database": "reachable"}`. |
 | 〃 | `test_health_reports_database_unreachable` | unit | Probe replaced to return `False`: `GET /api/health` is 503 and the JSON equals `{"database": "unreachable"}`. |
 | 〃 | `test_probe_returns_false_when_nothing_listens` | unit | `is_database_reachable` on an engine whose URL points at `127.0.0.1` port 1 returns `False` and raises nothing. |
+| 〃 | `test_probe_returns_false_within_deadline_when_pooled_connection_stops_answering` (`database` marker) | database | Engine from `create_database_engine` on the `stalling_proxy` URL. One probe returns `True` and leaves a pooled connection. After `stall(3 × DATABASE_TIMEOUT_SECONDS)` the next probe returns `False` in less than `DATABASE_TIMEOUT_SECONDS + TIMING_MARGIN_SECONDS` (1, a constant of the tests). Once the stall is over a probe returns `True` again. |
+| 〃 | `test_probe_returns_false_within_deadline_when_pool_is_exhausted` (`database` marker) | database | Engine from `create_database_engine(database_url())`, with `POOL_SIZE + POOL_MAX_OVERFLOW` connections checked out and held by the test. A probe returns `False`, raises nothing, in less than `DATABASE_TIMEOUT_SECONDS + TIMING_MARGIN_SECONDS`. After the connections are returned a probe returns `True`. |
 | Migrations exist and run from one command | `test_database_is_at_head_revision` (`database` marker) | database | After `make migrate`, the revision stored in the database equals the head revision of `migrations/`, and that head is `0001`. |
 | Page shows whether API and database are reachable | `shows both reachable when the health body says reachable` | unit | `fetch` stubbed with 200 `{"database": "reachable"}`: the texts `API: reachable` and `Database: reachable` are in the document. |
 | 〃 | `shows the database unreachable when the health body says unreachable` | unit | `fetch` stubbed with 503 `{"database": "unreachable"}`: `API: reachable` and `Database: unreachable`. |
@@ -126,6 +151,9 @@ End to end (`e2e/`):
 The test that fails without the change: `page shows the API and the database reachable`. It needs every layer:
 without the database the API line is right and the database line reads `unreachable`; without the API or the proxy
 the API line reads `unreachable`.
+
+Without the deadline the two `within_deadline` tests fail and do not hang: the stall ends on its own, so the probe
+returns `True` late; the exhausted pool raises `sqlalchemy.exc.TimeoutError` after SQLAlchemy's default 30 seconds.
 
 ## Checks
 
