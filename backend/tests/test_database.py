@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 
 import pytest
-from sqlalchemy import Engine, QueuePool, text
+from sqlalchemy import Engine, QueuePool, event, text
 from stalling_proxy import StallingProxy
 
 from reading_list.database import (
@@ -23,6 +23,7 @@ TIMING_MARGIN_SECONDS = 1
 DEADLINE_WITH_MARGIN_SECONDS = DATABASE_TIMEOUT_SECONDS + TIMING_MARGIN_SECONDS
 IDLE_POLL_SECONDS = 0.05
 MILLISECONDS_PER_SECOND = 1000
+WORKER_ERROR_MESSAGE = "raised inside the probe worker"
 
 
 @pytest.fixture
@@ -83,6 +84,19 @@ def test_probe_returns_false_when_nothing_listens(make_engine: Callable[[str], E
     engine = make_engine(NOTHING_LISTENS_URL)
 
     assert is_database_reachable(engine) is False
+
+
+@pytest.mark.parametrize("error_type", [TimeoutError, RuntimeError])
+def test_probe_raises_error_from_worker(make_engine: Callable[[str], Engine], error_type: type[Exception]) -> None:
+    engine = make_engine(NOTHING_LISTENS_URL)
+
+    def raise_error(*connect_arguments: object) -> None:
+        raise error_type(WORKER_ERROR_MESSAGE)
+
+    event.listen(engine, "do_connect", raise_error)
+
+    with pytest.raises(error_type, match=WORKER_ERROR_MESSAGE):
+        is_database_reachable(engine)
 
 
 @pytest.mark.database

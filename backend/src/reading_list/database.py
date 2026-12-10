@@ -1,5 +1,5 @@
 import threading
-from concurrent.futures import Future
+from concurrent.futures import Future, wait
 from functools import cache
 
 from sqlalchemy import Engine, create_engine, text
@@ -50,9 +50,9 @@ def is_database_reachable(engine: Engine) -> bool:
     # A pooled connection that stops answering has no time limit of its own, so the caller waits on a deadline.
     # A daemon thread, not a ThreadPoolExecutor: its workers are joined at exit, and a stalled one would hang shutdown.
     # A late result or error stays in the abandoned future and is never raised.
+    # The deadline is "no outcome yet", not a caught TimeoutError: the worker may raise one of its own.
     outcome: Future[bool] = Future()
     threading.Thread(target=_report_outcome, args=(engine, outcome), daemon=True).start()
-    try:
-        return outcome.result(timeout=DATABASE_TIMEOUT_SECONDS)
-    except TimeoutError:
+    if not wait([outcome], timeout=DATABASE_TIMEOUT_SECONDS).done:
         return False
+    return outcome.result()
