@@ -50,10 +50,11 @@ database answers again the waiting workers finish and return their connections.
 | Request not finished yet | `API: checking` | `Database: checking` |
 | Response body is `{"database": "reachable"}` | `API: reachable` | `Database: reachable` |
 | Response body is `{"database": "unreachable"}` | `API: reachable` | `Database: unreachable` |
-| Request fails, or the body is not a health body | `API: unreachable` | `Database: unknown` |
+| Request fails, the body is not JSON, or the JSON is not a health body | `API: unreachable` | `Database: unknown` |
 
-The API counts as reachable only when the body parses as a health body: when the API is down, the Vite proxy still
-answers with an error page of its own.
+A health body is a JSON object whose `database` is `"reachable"` or `"unreachable"`. The API counts as reachable
+only when the body is one: when the API is down, the Vite proxy still answers with an error page of its own, and a
+wrong path answers with JSON of another shape.
 
 ## Options not taken
 
@@ -144,6 +145,8 @@ End to end (`e2e/`):
 | 〃 | `shows the database unreachable when the health body says unreachable` | unit | `fetch` stubbed with 503 `{"database": "unreachable"}`: `API: reachable` and `Database: unreachable`. |
 | 〃 | `shows the API unreachable when the request fails` | unit | `fetch` stubbed to reject: `API: unreachable` and `Database: unknown`. |
 | 〃 | `shows the API unreachable when the body is not a health body` | unit | `fetch` stubbed with 502 and an HTML body: `API: unreachable` and `Database: unknown`. |
+| 〃 | `shows the API unreachable when the JSON body has no database state` | unit | `fetch` stubbed with 404 and the JSON `{"detail": "Not Found"}`: `API: unreachable` and `Database: unknown`. |
+| 〃 | `shows the API unreachable when the JSON body has an unknown database state` | unit | `fetch` stubbed with 200 and the JSON `{"database": "maybe"}`: `API: unreachable` and `Database: unknown`. |
 | One command per layer runs its checks | (the commands in Checks) | all | `make check-backend` and `make check-frontend` exit 0 on the top commit, and exit non-zero when any tool in them fails. |
 | One end-to-end test sees the "reachable" state | `page shows the API and the database reachable` | end-to-end | With the database up and migrated, the browser opens `/` and both `API: reachable` and `Database: reachable` (exact text) become visible. No request is mocked. |
 | README says how to start and check | none (documentation) | docs | QA follows the README on a clean clone: every command in it exists in the Makefile and does what the README says. |
@@ -154,6 +157,9 @@ the API line reads `unreachable`.
 
 Without the deadline the two `within_deadline` tests fail and do not hang: the stall ends on its own, so the probe
 returns `True` late; the exhausted pool raises `sqlalchemy.exc.TimeoutError` after SQLAlchemy's default 30 seconds.
+
+The two `JSON body` tests are the ones that fail when the health-body check in `fetchHealth.ts` always passes; the
+HTML body of the earlier test fails before that check, while it is parsed.
 
 ## Checks
 
