@@ -1,8 +1,9 @@
 import time
+from collections.abc import Iterator
 
 import pytest
-from conftest import StallingProxy
 from sqlalchemy import Engine, QueuePool
+from stalling_proxy import StallingProxy
 
 from reading_list.database import (
     DATABASE_TIMEOUT_SECONDS,
@@ -16,8 +17,14 @@ from reading_list.settings import database_url
 
 NOTHING_LISTENS_URL = "postgresql+psycopg://user:password@127.0.0.1:1/database"
 TIMING_MARGIN_SECONDS = 1
-STALL_LENGTH_IN_TIMEOUTS = 3
 IDLE_POLL_SECONDS = 0.05
+
+
+@pytest.fixture
+def stalling_proxy() -> Iterator[StallingProxy]:
+    proxy = StallingProxy(database_url())
+    yield proxy
+    proxy.close()
 
 
 def assert_probe_returns_false_within_deadline(engine: Engine) -> None:
@@ -65,12 +72,9 @@ def test_probe_returns_false_within_deadline_when_pooled_connection_stops_answer
     try:
         assert is_database_reachable(engine) is True
 
-        stall_seconds = STALL_LENGTH_IN_TIMEOUTS * DATABASE_TIMEOUT_SECONDS
-        stall_end = time.monotonic() + stall_seconds
-        stalling_proxy.stall(stall_seconds)
-        assert_probe_returns_false_within_deadline(engine)
+        with stalling_proxy.stalled():
+            assert_probe_returns_false_within_deadline(engine)
 
-        time.sleep(max(0.0, stall_end - time.monotonic()))
         assert is_database_reachable(engine) is True
     finally:
         dispose_when_idle(engine)
