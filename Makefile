@@ -6,7 +6,7 @@ DATABASE_URL := postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@local
 
 BACKEND := uv run --directory backend
 
-.PHONY: install db db-stop api check-backend
+.PHONY: install db db-stop migrate api check-backend check-database
 
 .env:
 	cp .env.example .env
@@ -20,6 +20,9 @@ db-stop:
 install:
 	uv sync --directory backend --locked
 
+migrate: db
+	$(BACKEND) alembic upgrade head
+
 api:
 	$(BACKEND) uvicorn reading_list.main:app --reload --reload-dir src --port $(API_PORT)
 
@@ -28,3 +31,6 @@ check-backend:
 	$(BACKEND) ruff format --check
 	$(BACKEND) mypy
 	$(BACKEND) pytest -rf -m "not database"
+
+check-database: migrate
+	$(BACKEND) pytest -rf -m database
