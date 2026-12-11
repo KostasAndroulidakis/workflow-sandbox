@@ -39,7 +39,8 @@ time:
 | A psycopg connection is dropped without `close()` | the warning |
 | An engine is disposed while one of its connections is checked out; the connection is closed afterwards (it returns to the pool `dispose()` replaced, and nobody closes it); the engine is dropped | the warning |
 | An engine is disposed while a thread is in the middle of a query on it; the thread ends; the engine is dropped | the warning |
-| An engine is dropped while one connection is still checked out, never disposed | no warning (SQLAlchemy closes it) |
+| An engine is dropped, never disposed, while one connection is checked out: the `Connection` object stays referenced | no warning |
+| The same, with the checked-out `Connection` object dropped as well | the warning |
 
 So it comes from this code's tests, not from a library: an engine disposed while a probe worker that missed its
 deadline still holds a connection. That is the race the engineer's `dispose_when_idle` closed. The run that showed
