@@ -37,5 +37,5 @@ own API and web app on the same ports.
 | `make check-backend` | ruff lint and format check, mypy, the backend unit tests (no Docker needed) |
 | `make check-frontend` | ESLint, the TypeScript type check, the frontend unit tests, the production build |
 | `make check-database` | starts PostgreSQL, migrates, runs the backend tests that need the database |
-| `make check-e2e` | starts PostgreSQL, migrates, starts the API and the web app, runs the Playwright test in Chromium |
+| `make check-e2e` | starts PostgreSQL, migrates, type-checks the end-to-end code, starts the API and the web app, runs the Playwright test in Chromium |
 | `make check` | all four, in that order |

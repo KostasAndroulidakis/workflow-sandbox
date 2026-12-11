@@ -1,11 +1,9 @@
 import socket
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 
-import pytest
 from sqlalchemy import make_url
-
-from reading_list.settings import database_url
 
 BUFFER_SIZE_BYTES = 65536
 
@@ -23,20 +21,19 @@ class StallingProxy:
         self.url: str = upstream.set(host="127.0.0.1", port=port).render_as_string(hide_password=False)
         self._flowing: threading.Event = threading.Event()
         self._flowing.set()
-        self._resume: threading.Timer | None = None
         self._sockets: list[socket.socket] = []
         self._sockets_lock: threading.Lock = threading.Lock()
         threading.Thread(target=self._accept_forever, daemon=True).start()
 
-    def stall(self, seconds: float) -> None:
+    @contextmanager
+    def stalled(self) -> Iterator[None]:
         self._flowing.clear()
-        self._resume = threading.Timer(seconds, self._flowing.set)
-        self._resume.daemon = True
-        self._resume.start()
+        try:
+            yield
+        finally:
+            self._flowing.set()
 
     def close(self) -> None:
-        if self._resume is not None:
-            self._resume.cancel()
         self._flowing.set()
         self._listener.close()
         with self._sockets_lock:
@@ -69,10 +66,3 @@ class StallingProxy:
         finally:
             source.close()
             destination.close()
-
-
-@pytest.fixture
-def stalling_proxy() -> Iterator[StallingProxy]:
-    proxy = StallingProxy(database_url())
-    yield proxy
-    proxy.close()

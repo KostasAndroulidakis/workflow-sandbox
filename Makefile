@@ -6,6 +6,8 @@ DATABASE_URL := postgresql+psycopg://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@local
 
 BACKEND := uv run --directory backend
 FRONTEND := npm --prefix frontend run
+# The checks need no ports: only the development server reads them.
+FRONTEND_WITHOUT_PORTS := env -u WEB_PORT -u API_PORT $(FRONTEND)
 E2E := cd e2e && npx
 
 .PHONY: install db db-stop migrate api web check check-backend check-frontend check-database check-e2e
@@ -44,13 +46,14 @@ check-backend:
 	$(BACKEND) pytest -rf -m "not database"
 
 check-frontend:
-	$(FRONTEND) lint
-	$(FRONTEND) typecheck
-	$(FRONTEND) test
-	$(FRONTEND) build
+	$(FRONTEND_WITHOUT_PORTS) lint
+	$(FRONTEND_WITHOUT_PORTS) typecheck
+	$(FRONTEND_WITHOUT_PORTS) test
+	$(FRONTEND_WITHOUT_PORTS) build
 
 check-database: migrate
 	$(BACKEND) pytest -rf -m database
 
 check-e2e: migrate
+	$(E2E) tsc
 	$(E2E) playwright test
