@@ -53,4 +53,5 @@ check-database: migrate
 	$(BACKEND) pytest -rf -m database
 
 check-e2e: migrate
+	$(E2E) tsc
 	$(E2E) playwright test

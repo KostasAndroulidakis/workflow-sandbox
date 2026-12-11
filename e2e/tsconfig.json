@@ -1,0 +1,7 @@
+{
+  "extends": "../frontend/tsconfig.node.json",
+  "include": [
+    "playwright.config.ts",
+    "tests"
+  ]
+}
